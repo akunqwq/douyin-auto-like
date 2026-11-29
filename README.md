@@ -39,6 +39,21 @@ src/
 └── init.js          # 初始化与事件注册
 ```
 
+## 面板交互决策
+
+面板形态与可见性是两个正交状态：`AppState.collapsed` 管展开/收起，`AppState.panelHidden` 管是否隐藏。隐藏只切换 CSS class，不碰形态，所以菜单「显示面板」无需记录隐藏前状态就能原样恢复。`panelHidden` 不持久化（刷新即显示），位置则持久化。
+
+否决的方案：
+
+- 单一 `panelState` 三态枚举：把形态和可见性绑成一条线，隐藏后想恢复形态就得额外存 `previousState`，凭空多一套状态恢复逻辑。
+- 让 × 继续承担收起：关闭语义含糊，且用户没有「完全退出视觉区域」的入口。现在 ─ 收起、× 隐藏、菜单命令负责重新显示。
+- 用页面悬浮按钮做重新显示入口：隐藏状态下页面不该再留任何元素，Tampermonkey 菜单命令零侵入。键盘快捷键留待后续，需先解决输入框焦点与抖音自身快捷键冲突。
+
+位置踩坑（现象 → 根因 → 处理）：
+
+- clamp 后面板从右上角跳到左上角：默认位置是 CSS `right/top`，拖拽后是内联 `left/top`，直接 clamp `style.left` 会读到空值。mount 时用 `getBoundingClientRect()` 把 CSS 定位一次性转成绝对坐标，之后统一只处理 `left/top`。
+- 隐藏期间 resize，显示后位置没被校正：`display:none` 下 `offsetWidth/offsetHeight` 为 0。clamp 跳过隐藏态，`showPanel` 移除 class 后再执行一次。
+
 ## 免责声明
 
 本项目仅用于个人学习与浏览器自动化实验。脚本通过浏览器端操作触发交互，不请求抖音官方接口。

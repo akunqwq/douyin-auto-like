@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         抖音视频自动点赞Tampermonkey脚本
-// @version      2.22.4
+// @version      2.23.0
 // @description  自动点赞当前正在观看的未点赞视频、睡眠定时功能
 // @author       是阿鲲鸭
 // @match        https://www.douyin.com/*
@@ -19,6 +19,7 @@
 
 const CONFIG = {
     STORAGE_KEY: "dy_auto_like_data",
+    STORAGE_KEY_POS: "dy_auto_like_panel_pos",
     platform: {
       activePlayer: '[data-e2e="feed-active-video"][data-e2e-vid]',
       live: '[data-e2e="live-slider"]',
@@ -64,6 +65,7 @@ const formatDate = (date) => [
 
 const AppState = {
     collapsed: true,
+    panelHidden: false, // 仅控制可见性，不持久化，刷新后必为 false
     session: null,
     frame: 0,
     lastProcessAt: 0,
@@ -438,9 +440,10 @@ const SleepTimer = {
 const UI = {
     el: {},
     css: `
-#dy-panel { position: fixed; right: 20px; bottom: 20px; z-index: 999999; width: 280px; border-radius: 14px; background: rgba(20,20,22,.94); color: #fff; font: 13px/1.6 sans-serif; box-shadow: 0 8px 28px rgba(0,0,0,.35); user-select: none; overflow: hidden; }
+#dy-panel { position: fixed; top: 20px; right: 20px; z-index: 999999; width: 280px; border-radius: 14px; background: rgba(20,20,22,.94); color: #fff; font: 13px/1.6 sans-serif; box-shadow: 0 8px 28px rgba(0,0,0,.35); user-select: none; overflow: hidden; }
 #dy-panel.collapsed { width: auto; border-radius: 999px; }
-#dy-panel.collapsed #dy-body, #dy-panel.collapsed #dy-close { display: none; }
+#dy-panel.collapsed #dy-body, #dy-panel.collapsed #dy-close, #dy-panel.collapsed #dy-minimize { display: none; }
+#dy-panel.panel-hidden { display: none; }
 #dy-header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: move; }
 #dy-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: #2ecc71; }
 #dy-title { flex: 1; overflow: hidden; white-space: nowrap; }
@@ -452,7 +455,7 @@ const UI = {
 .dy-value + .dy-label, .dy-value + .dy-row { margin-top: 8px; }
 .dy-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .dy-row .dy-label { margin-bottom: 0; }
-#dy-close { cursor: pointer; opacity: .7; }
+#dy-close, #dy-minimize { cursor: pointer; opacity: .7; }
 #dy-timer-controls { border: none; padding: 0; margin: 0; }
 .dy-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
 .dy-grid button, .dy-custom button { padding: 5px 0; background: #2c2c30; border: none; color: #fff; border-radius: 6px; cursor: pointer; }
@@ -466,6 +469,7 @@ const UI = {
 <div id="dy-header">
   <span id="dy-dot"></span>
   <span id="dy-title">抖音自动点赞</span>
+  <span id="dy-minimize">─</span>
   <span id="dy-close">✕</span>
 </div>
 <div id="dy-body">
@@ -510,7 +514,6 @@ const UI = {
       GM_addStyle(UI.css);
       const panel = document.createElement("div");
       panel.id = "dy-panel";
-      panel.className = "collapsed";
       panel.innerHTML = UI.html;
       document.body.appendChild(panel);
       Runtime.panel = panel;
@@ -521,11 +524,12 @@ const UI = {
         title: $("#dy-title"), timerControls: $("#dy-timer-controls"), timerHours: $("#dy-timer-hours"),
         timerMinutes: $("#dy-timer-minutes"), timerCustom: $("#dy-timer-custom"),
         timerCancel: $("#dy-timer-toggle"), timerStatus: $("#dy-timer-status"),
-        close: $("#dy-close"), header: $("#dy-header"),
+        close: $("#dy-close"), minimize: $("#dy-minimize"), header: $("#dy-header"),
       };
 
       UI.el.status.textContent = AppState.lastStatus || "未启动";
-      UI.el.count.textContent = `${Records.getCount()} 条`;
+      UI.setCollapsed(AppState.collapsed);
+      UI.restorePosition();
     },
 
     contains: (node) => Boolean(node && (node === Runtime.panel || Runtime.panel.contains(node))),
@@ -544,6 +548,55 @@ const UI = {
       const active = AppState.timer.active;
       UI.el.timerControls.style.opacity = active ? "0.5" : "1";
       UI.el.timerCancel.hidden = !active;
+    },
+
+    restorePosition() {
+      const saved = GM_getValue(CONFIG.STORAGE_KEY_POS, null);
+      const rect = Runtime.panel.getBoundingClientRect();
+      // 无存档时读 CSS 的 right/top 定位结果，之后一律用 left/top 绝对坐标
+      Runtime.panel.style.left = `${Number.isFinite(saved?.left) ? saved.left : rect.left}px`;
+      Runtime.panel.style.top = `${Number.isFinite(saved?.top) ? saved.top : rect.top}px`;
+      Runtime.panel.style.right = "auto";
+      Runtime.panel.style.bottom = "auto";
+      UI.clampPosition();
+    },
+
+    savePosition() {
+      GM_setValue(CONFIG.STORAGE_KEY_POS, {
+        left: parseFloat(Runtime.panel.style.left),
+        top: parseFloat(Runtime.panel.style.top),
+      });
+    },
+
+    clampPosition() {
+      // mount 时 setCollapsed 先于 restorePosition 执行，绝对坐标还没建立
+      if (AppState.panelHidden || !Runtime.panel.style.left) return;
+      const panel = Runtime.panel;
+      const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth);
+      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
+      panel.style.left = `${Math.min(Math.max(parseFloat(panel.style.left) || 0, 0), maxLeft)}px`;
+      panel.style.top = `${Math.min(Math.max(parseFloat(panel.style.top) || 0, 0), maxTop)}px`;
+    },
+
+    setCollapsed(collapsed) {
+      // 形态切换固定右边缘：展开向左生长，收起后 pill 回到原位
+      const rect = Runtime.panel.style.left ? Runtime.panel.getBoundingClientRect() : null;
+      AppState.collapsed = collapsed;
+      Runtime.panel.classList.toggle("collapsed", collapsed);
+      UI.updateUI();
+      if (rect) Runtime.panel.style.left = `${rect.right - Runtime.panel.offsetWidth}px`;
+      UI.clampPosition(); // 展开后高度变大，可能越过视口下边缘
+    },
+
+    hidePanel() {
+      AppState.panelHidden = true;
+      Runtime.panel.classList.add("panel-hidden");
+    },
+
+    showPanel() {
+      AppState.panelHidden = false;
+      Runtime.panel.classList.remove("panel-hidden");
+      UI.clampPosition();
     },
 
     updateUI() {
@@ -568,20 +621,17 @@ const UI = {
       });
 
       on(el.timerCancel, "click", () => { SleepTimer.stop(); UI.updateTimerUI(); UI.setTimerStatus("已取消"); });
-      on(el.close, "click", () => { AppState.collapsed = true; Runtime.panel.classList.add("collapsed"); UI.updateUI(); });
+      on(el.minimize, "click", () => UI.setCollapsed(true));
+      on(el.close, "click", () => UI.hidePanel());
 
       on(el.header, "pointerdown", (e) => {
-        if (e.target.closest("#dy-close")) return;
+        if (e.target.closest("#dy-close, #dy-minimize")) return;
         const rect = Runtime.panel.getBoundingClientRect();
         AppState.press = {
           id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, moved: false,
           timer: setTimeout(() => {
             AppState.press = null;
-            if (AppState.collapsed) {
-              AppState.collapsed = false;
-              Runtime.panel.classList.remove("collapsed");
-              UI.updateUI();
-            }
+            if (AppState.collapsed) UI.setCollapsed(false);
           }, CONFIG.timing.longPressMs),
         };
         e.preventDefault();
@@ -603,11 +653,17 @@ const UI = {
       });
 
       on(document, "pointerup", (e) => {
-        if (AppState.press && e.pointerId === AppState.press.id) {
-          clearTimeout(AppState.press.timer);
-          AppState.press = null;
+        const p = AppState.press;
+        if (!p || e.pointerId !== p.id) return;
+        clearTimeout(p.timer);
+        AppState.press = null;
+        if (p.moved) {
+          UI.clampPosition();
+          UI.savePosition();
         }
       });
+
+      on(window, "resize", UI.clampPosition);
     },
   };
 
@@ -651,6 +707,8 @@ UI.mount();
     }
   });
 
+  GM_registerMenuCommand("显示自动点赞面板", UI.showPanel);
+  GM_registerMenuCommand("隐藏自动点赞面板", UI.hidePanel);
   GM_registerMenuCommand("今日刷视频记录导出", Records.export);
 
   Records.save();

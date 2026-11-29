@@ -38,6 +38,8 @@
     }
   });
 
+  GM_registerMenuCommand("显示自动点赞面板", UI.showPanel);
+  GM_registerMenuCommand("隐藏自动点赞面板", UI.hidePanel);
   GM_registerMenuCommand("今日刷视频记录导出", Records.export);
 
   Records.save();

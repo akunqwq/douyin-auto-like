@@ -1,5 +1,6 @@
   const AppState = {
     collapsed: true,
+    panelHidden: false, // 仅控制可见性，不持久化，刷新后必为 false
     session: null,
     frame: 0,
     lastProcessAt: 0,

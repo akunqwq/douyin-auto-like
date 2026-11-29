@@ -1,5 +1,6 @@
   const CONFIG = {
     STORAGE_KEY: "dy_auto_like_data",
+    STORAGE_KEY_POS: "dy_auto_like_panel_pos",
     platform: {
       activePlayer: '[data-e2e="feed-active-video"][data-e2e-vid]',
       live: '[data-e2e="live-slider"]',
